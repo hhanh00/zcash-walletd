@@ -18,9 +18,7 @@ use thiserror::Error;
 use tonic::{transport::Channel, Request};
 use zcash_address::unified::{self, Encoding};
 use zcash_keys::encoding::AddressCodec;
-use zcash_note_encryption::{
-    try_compact_note_decryption, try_note_decryption, EphemeralKeyBytes, ShieldedOutput,
-};
+use zcash_note_encryption::{try_compact_note_decryption, try_note_decryption, EphemeralKeyBytes};
 use zcash_primitives::{
     merkle_tree::{read_commitment_tree, HashSer},
     transaction::Transaction,
@@ -390,7 +388,10 @@ impl Decode<Sapling> for Decoder<Sapling> {
         output: &CompactSaplingOutput,
     ) -> Result<Option<ReceivedNote>> {
         let domain = SaplingDomain::new(Zip212Enforcement::On);
-        if let Some((note, pa)) = try_compact_note_decryption(&domain, &self.pivk, output) {
+        let Some(output) = sapling_compact(output) else {
+            return Ok(None);
+        };
+        if let Some((note, pa)) = try_compact_note_decryption(&domain, &self.pivk, &output) {
             let address = pa.encode(network);
             let diversifier = pa.diversifier().0;
             let value = note.value().inner();
@@ -483,7 +484,10 @@ impl Decode<Ironwood> for Decoder<Ironwood> {
         let domain = IronwoodDomain::for_compact_action(&ca);
         if let Some((note, address)) = try_compact_note_decryption(&domain, &self.pivk, &ca) {
             let ua = unified::Receiver::Orchard(address.to_raw_address_bytes());
-            let ua = unified::Address::try_from_items(vec![ua])?;
+            let ua = unified::Address::try_from_items(
+                unified::Revision::R0,
+                vec![unified::Uitem::Data(ua)],
+            )?;
             let ua = ua.encode(&network.network_type());
             let diversifier = *address.diversifier().as_array();
             let value = note.value().inner();
@@ -554,7 +558,10 @@ impl Decode<Orchard> for Decoder<Orchard> {
         let domain = OrchardDomain::for_compact_action(&ca);
         if let Some((note, address)) = try_compact_note_decryption(&domain, &self.pivk, &ca) {
             let ua = unified::Receiver::Orchard(address.to_raw_address_bytes());
-            let ua = unified::Address::try_from_items(vec![ua])?;
+            let ua = unified::Address::try_from_items(
+                unified::Revision::R0,
+                vec![unified::Uitem::Data(ua)],
+            )?;
             let ua = ua.encode(&network.network_type());
             let diversifier = *address.diversifier().as_array();
             let value = note.value().inner();
@@ -630,22 +637,18 @@ impl HashSer for DummyNode {
     }
 }
 
-impl ShieldedOutput<SaplingDomain, 52> for CompactSaplingOutput {
-    fn ephemeral_key(&self) -> EphemeralKeyBytes {
-        let hash: Hash = self.epk.clone().try_into().unwrap();
-        EphemeralKeyBytes::from(hash)
-    }
-
-    fn cmstar_bytes(
-        &self,
-    ) -> <SaplingDomain as zcash_note_encryption::Domain>::ExtractedCommitmentBytes {
-        let hash: Hash = self.cmu.clone().try_into().unwrap();
-        hash
-    }
-
-    fn enc_ciphertext(&self) -> &[u8; 52] {
-        self.ciphertext.as_slice().try_into().unwrap()
-    }
+fn sapling_compact(
+    output: &CompactSaplingOutput,
+) -> Option<sapling_crypto::note_encryption::CompactOutputDescription> {
+    let epk: Hash = output.epk.clone().try_into().ok()?;
+    let cmu: Hash = output.cmu.clone().try_into().ok()?;
+    Some(sapling_crypto::note_encryption::CompactOutputDescription {
+        ephemeral_key: EphemeralKeyBytes::from(epk),
+        cmu: Option::from(sapling_crypto::note::ExtractedNoteCommitment::from_bytes(
+            &cmu,
+        ))?,
+        enc_ciphertext: output.ciphertext.as_slice().try_into().ok()?,
+    })
 }
 
 #[derive(Debug)]
@@ -752,7 +755,7 @@ mod tests {
             nullifier: nf_old.to_bytes().to_vec(),
             cmx: cmx.to_bytes().to_vec(),
             ephemeral_key: ephemeral_key.0.to_vec(),
-            ciphertext: ciphertext[..52].to_vec(),
+            ciphertext: ciphertext.as_ref()[..52].to_vec(),
         };
 
         let ironwood_decoder =
@@ -828,7 +831,7 @@ mod tests {
                 .unwrap();
         let ufvk = zcash_keys::keys::UnifiedFullViewingKey::decode(&Network::Main, FVK).unwrap();
         let sapling = ufvk.sapling().map(|fvk| {
-            let nk = fvk.fvk().vk.nk;
+            let nk = *fvk.fvk().vk.nk();
             let ivk = fvk.to_ivk(zip32::Scope::External);
             let pivk = sapling_crypto::keys::PreparedIncomingViewingKey::new(&ivk);
             Decoder::<Sapling>::new(nk, fvk.clone(), pivk, &HashMap::new())

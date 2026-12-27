@@ -267,7 +267,7 @@ pub async fn request_scan(
 
     let nfs = db.get_nfs().await?;
     let sapling = ufvk.sapling().map(|fvk| {
-        let nk = fvk.fvk().vk.nk;
+        let nk = *fvk.fvk().vk.nk();
         let ivk = fvk.to_ivk(zip32::Scope::External);
         let pivk = sapling_crypto::keys::PreparedIncomingViewingKey::new(&ivk);
         // TODO: Load nfs
