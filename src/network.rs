@@ -28,15 +28,8 @@ impl Parameters for Network {
     }
 }
 
-pub const REGTEST: LocalNetwork = LocalNetwork {
-    overwinter: Some(BlockHeight::from_u32(1)),
-    sapling: Some(BlockHeight::from_u32(1)),
-    blossom: Some(BlockHeight::from_u32(1)),
-    heartwood: Some(BlockHeight::from_u32(1)),
-    canopy: Some(BlockHeight::from_u32(1)),
-    nu5: Some(BlockHeight::from_u32(1)),
-    nu6: Some(BlockHeight::from_u32(1)),
-    nu6_1: Some(BlockHeight::from_u32(1)),
-    nu6_2: Some(BlockHeight::from_u32(1)),
-    nu6_3: Some(BlockHeight::from_u32(1)),
-};
+pub const REGTEST: LocalNetwork =
+    match LocalNetwork::new(&[(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(1))]) {
+        Ok(network) => network,
+        Err(_) => panic!("invalid regtest upgrade schedule"),
+    };

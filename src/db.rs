@@ -199,7 +199,8 @@ impl Db {
             .await?;
         }
         if let Some(address) = ua.orchard() {
-            let ua = UnifiedAddress::from_receivers(Some(*address), None, None).unwrap();
+            let ua =
+                UnifiedAddress::from_receivers(Some(*address), None, None, None, None).unwrap();
             sqlx::query(
                 "INSERT INTO receivers(pool, id_address, receiver_address)
                 VALUES (2, ?1, ?2)",
